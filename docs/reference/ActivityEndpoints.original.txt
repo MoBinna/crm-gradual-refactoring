@@ -1,0 +1,50 @@
+using Crm.Application;
+
+namespace Crm.Api.Endpoints;
+
+public static class ActivityEndpoints
+{
+    public static void MapActivityEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var activities = endpoints.MapGroup("/tenants/{tenantId:guid}/activities")
+            .WithTags("Activities");
+
+        activities.MapPost("", RegisterAsync)
+            .WithName("RegisterActivity")
+            .Produces<ActivityResponse>(StatusCodes.Status201Created)
+            .Produces<ActivityResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> RegisterAsync(
+        Guid tenantId,
+        RegisterActivityCommand command,
+        IRegisterActivityHandler handler,
+        CancellationToken cancellationToken)
+    {
+        // Tenant authorization must be supplied by the production authentication integration.
+        var result = await handler.Register(tenantId, command, cancellationToken);
+
+        return result.Status switch
+        {
+            RegistrationStatus.Created => Results.Created(
+                $"/tenants/{tenantId}/activities/{result.Activity!.Id}", result.Activity),
+            RegistrationStatus.Replayed => Results.Ok(result.Activity),
+            RegistrationStatus.Conflict => Results.Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "Request key conflict",
+                detail: "The request key has already been used with different activity data."),
+            RegistrationStatus.ContactNotFound => Results.Problem(
+                statusCode: StatusCodes.Status404NotFound,
+                title: "Contact not found"),
+            RegistrationStatus.Invalid => Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "Invalid activity",
+                detail:
+                "A tenant, contact, title (up to 500 characters), and request key (up to 128 characters) are required."),
+            _ => throw new InvalidOperationException($"Unsupported registration status: {result.Status}")
+        };
+    }
+}
